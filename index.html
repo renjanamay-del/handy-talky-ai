@@ -1,74 +1,102 @@
-
-export default {
-  async fetch(request, env) {
-    const cors = {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type"
-    };
-
-    if (request.method === "OPTIONS") {
-      return new Response(null, { headers: cors });
-    }
-
-    if (request.method !== "POST") {
-      return new Response("AI TALKIE ONLINE AKTIF", {
-        headers: cors
-      });
-    }
-
-    try {
-      const { message } = await request.json();
-
-      if (!message || message.length > 4000) {
-        return Response.json(
-          { error: "Pesan tidak valid" },
-          { status: 400, headers: cors }
-        );
-      }
-
-      const response = await fetch(
-        "https://api.openai.com/v1/responses",
-        {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${env.OPENAI_API_KEY}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            model: env.OPENAI_MODEL || "gpt-5-mini",
-            instructions: "Kamu adalah AI Talkie, asisten suara berbahasa Indonesia. Jawab ramah, alami dan singkat.",
-            input: message,
-            max_output_tokens: 350
-          })
-        }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        return Response.json(
-          { error: data.error?.message || "AI gagal merespons" },
-          { status: response.status, headers: cors }
-        );
-      }
-
-      const reply = (data.output || [])
-        .flatMap(x => x.content || [])
-        .filter(x => x.type === "output_text")
-        .map(x => x.text)
-        .join("\n");
-
-      return Response.json(
-        { reply },
-        { headers: cors }
-      );
-
-    } catch (error) {
-      return Response.json(
-        { error: "Kesalahan server" },
-        { status: 500, headers: cors }
-      );
-    }
-  }
-};
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>Handy Talky AI</title>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#081525;color:#fff;font-family:Arial,sans-serif}
+.app{max-width:520px;margin:0 auto;min-height:100vh;padding:20px 16px 28px;background:linear-gradient(160deg,#102b49,#071321)}
+header{text-align:center;padding:14px 0 20px} h1{font-size:25px;margin:0 0 6px} .sub{color:#9db6ce;font-size:13px}
+.status{margin:10px auto 22px;padding:10px 12px;border:1px solid #284867;border-radius:12px;text-align:center;color:#a9c9e7;font-size:13px}
+.panel{background:#10243a;border:1px solid #254563;border-radius:16px;padding:15px;margin-bottom:15px}
+.label{font-size:12px;color:#9bb5ce;margin-bottom:8px}
+#log{height:190px;overflow:auto;background:#071522;border-radius:10px;padding:10px;font-size:14px;line-height:1.5}
+.msg{margin:0 0 9px}.me{color:#8bd5ff}.ai{color:#b8f3c5}.sys{color:#9bb5ce}
+.ptt-wrap{text-align:center;padding:12px 0 16px}
+#ptt{width:190px;height:190px;border-radius:50%;border:7px solid #37658c;background:radial-gradient(circle at 35% 25%,#36a8e8,#07518b 65%,#06365e);color:white;font-size:22px;font-weight:bold;box-shadow:0 10px 28px #0008;touch-action:none}
+#ptt.active{background:radial-gradient(circle at 35% 25%,#ff9d65,#bd3b24 70%);border-color:#ffb18c;transform:scale(.97)}
+.hint{font-size:12px;color:#9db6ce;margin-top:12px}
+.row{display:flex;gap:10px}.row button{flex:1}
+button,.field{border:1px solid #345777;border-radius:10px;padding:12px;background:#173653;color:#fff;font-size:14px}
+button:active{opacity:.75}.small{font-size:12px;color:#a8bfd4;margin-top:10px;line-height:1.45}
+input{width:100%;margin-top:6px;background:#071522;color:#fff;border:1px solid #345777;border-radius:8px;padding:11px;font-size:14px}
+#send{background:#0879bd;border:0;font-weight:bold}
+#manual{display:flex;gap:8px} #manual input{margin:0;flex:1;min-width:0}
+footer{text-align:center;color:#66849f;font-size:11px;padding:10px}
+</style>
+</head>
+<body>
+<div class="app">
+<header><h1>📻 Handy Talky AI</h1><div class="sub">Asisten suara pribadi • Push To Talk</div></header>
+<div class="status" id="status">Siap. Tekan tombol PTT untuk mulai bicara.</div>
+<div class="panel">
+  <div class="label">RIWAYAT PERCAKAPAN</div>
+  <div id="log"><div class="msg sys">Sistem: Handy Talky AI siap digunakan.</div></div>
+</div>
+<div class="ptt-wrap">
+  <button id="ptt">TEKAN<br>UNTUK BICARA</button>
+  <div class="hint">Tekan dan tahan saat berbicara, lalu lepaskan.</div>
+</div>
+<div class="panel">
+  <div class="label">KIRIM PESAN TEKS</div>
+  <div id="manual"><input id="message" type="text" placeholder="Tulis pesan..." /><button id="send">Kirim</button></div>
+  <div class="small">Versi awal: antarmuka dan kontrol PTT. Untuk jawaban AI online, hubungkan alamat server/Worker milik Anda pada konfigurasi berikutnya.</div>
+</div>
+<div class="panel">
+  <div class="label">PENGATURAN SUARA</div>
+  <div class="row"><button id="testStart">Tes suara mulai</button><button id="testEnd">Tes suara selesai</button></div>
+  <div class="row" style="margin-top:9px"><button id="volDown">Volume −</button><button id="volUp">Volume +</button></div>
+  <div class="small">Volume suara aplikasi: <span id="vol">80</span>%</div>
+  <div class="label" style="margin-top:14px">SUARA SAPAAN</div>
+  <input id="startText" value="Halo, saya siap mendengarkan." />
+  <div class="label" style="margin-top:12px">SUARA SELESAI</div>
+  <input id="endText" value="Baik, saya sedang memproses." />
+</div>
+<footer>Handy Talky AI • MVP HTML</footer>
+</div>
+<script>
+(function(){
+var statusEl=document.getElementById('status'), log=document.getElementById('log'), ptt=document.getElementById('ptt');
+var volume=80, recognition=null, listening=false, finalText='';
+function add(who,txt,cls){var d=document.createElement('div');d.className='msg '+cls;d.textContent=who+': '+txt;log.appendChild(d);log.scrollTop=log.scrollHeight;}
+function speak(txt){try{if(window.speechSynthesis){window.speechSynthesis.cancel();var u=new SpeechSynthesisUtterance(txt);u.lang='id-ID';u.volume=volume/100;window.speechSynthesis.speak(u);}}catch(e){}}
+function setStatus(t){statusEl.textContent=t;}
+function reply(text){
+ add('Anda',text,'me');
+ // Placeholder respons; sambungan AI online ditambahkan setelah endpoint server tersedia.
+ var answer='Pesan diterima. Sambungan AI online belum diaktifkan. Hubungkan server AI untuk mendapatkan jawaban.';
+ add('AI',answer,'ai'); speak(answer);
+}
+function startListen(){
+ if(listening)return; listening=true; finalText=''; ptt.className='active';setStatus('Mendengarkan... lepaskan tombol untuk selesai.');
+ speak(document.getElementById('startText').value);
+ var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR){setStatus('Pengenalan suara tidak tersedia di WebView ini. Gunakan kolom pesan teks.');return;}
+ try{
+  recognition=new SR();recognition.lang='id-ID';recognition.continuous=true;recognition.interimResults=true;
+  recognition.onresult=function(e){var interim='';for(var i=e.resultIndex;i<e.results.length;i++){if(e.results[i].isFinal)finalText+=e.results[i][0].transcript+' ';else interim+=e.results[i][0].transcript;}setStatus('Mendengar: '+(finalText+interim));};
+  recognition.onerror=function(){setStatus('Mikrofon tidak dapat digunakan. Periksa izin mikrofon.');};
+  recognition.onend=function(){};
+  recognition.start();
+ }catch(e){setStatus('Tidak dapat memulai mikrofon. Coba lagi atau gunakan teks.');}
+}
+function stopListen(){
+ if(!listening)return;listening=false;ptt.className='';try{if(recognition)recognition.stop();}catch(e){}
+ var t=(finalText||'').replace(/^\s+|\s+$/g,'');speak(document.getElementById('endText').value);
+ if(t){reply(t);setStatus('Pesan dikirim.');}else if((window.SpeechRecognition||window.webkitSpeechRecognition)){setStatus('Belum ada suara yang dikenali.');}
+}
+ptt.addEventListener('touchstart',function(e){e.preventDefault();startListen();},false);
+ptt.addEventListener('touchend',function(e){e.preventDefault();stopListen();},false);
+ptt.addEventListener('mousedown',startListen);ptt.addEventListener('mouseup',stopListen);ptt.addEventListener('mouseleave',function(){if(listening)stopListen();});
+document.getElementById('send').onclick=function(){var el=document.getElementById('message'),t=el.value.replace(/^\s+|\s+$/g,'');if(t){reply(t);el.value='';}};
+document.getElementById('message').onkeydown=function(e){if(e.keyCode===13)document.getElementById('send').click();};
+document.getElementById('testStart').onclick=function(){speak(document.getElementById('startText').value);};
+document.getElementById('testEnd').onclick=function(){speak(document.getElementById('endText').value);};
+document.getElementById('volUp').onclick=function(){volume=Math.min(100,volume+10);document.getElementById('vol').textContent=volume;};
+document.getElementById('volDown').onclick=function(){volume=Math.max(0,volume-10);document.getElementById('vol').textContent=volume;};
+})();
+</script>
+</body>
+</html>
